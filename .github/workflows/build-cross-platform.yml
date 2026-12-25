@@ -73,7 +73,7 @@ jobs:
         run: cargo test
 
       - name: Build Tauri Native App
-        run: npx --yes @tauri-apps/cli@latest build
+        run: npm run tauri -- build
 
       - name: Upload Desktop Bundles
         uses: actions/upload-artifact@v4
@@ -137,8 +137,8 @@ jobs:
 
       - name: Initialize & Build Tauri Android APK
         run: |
-          npx --yes @tauri-apps/cli@latest android init --ci
-          npx --yes @tauri-apps/cli@latest android build --apk --target aarch64
+          npm run tauri -- android init --ci
+          npm run tauri -- android build --apk --target aarch64
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
