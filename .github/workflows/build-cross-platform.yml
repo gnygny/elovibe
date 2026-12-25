@@ -114,6 +114,9 @@ jobs:
             "platforms;android-35" \
             "build-tools;35.0.0" \
             "ndk;27.2.12479018"
+          # Tauri CLI 2.13.x templates target compileSdk 37; pre-install when available
+          "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" "platforms;android-37" "build-tools;37.0.0" >/dev/null 2>&1 || true
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null 2>&1 || true
           echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
           echo "NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
@@ -136,12 +139,23 @@ jobs:
       - run: npm run build
 
       - name: Initialize & Build Tauri Android APK
+        shell: bash
         run: |
-          npm run tauri -- android init --ci
-          npm run tauri -- android build --apk --target aarch64
+          # Ensure root package.json exposes the "tauri" script required by Tauri's Gradle RustPlugin
+          node -e 'const fs=require("fs"),p=JSON.parse(fs.readFileSync("package.json","utf8"));if(!p.scripts?.tauri){p.scripts=p.scripts||{};p.scripts.tauri="tauri";fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n");}'
+          npm run tauri -- --version
+          rm -rf src-tauri/gen/android
+          npm run tauri -- android init --ci --skip-targets-install
+          {
+            echo ""
+            echo "android.sync.suppressAgpWarnings=DEPRECATED_DSL"
+            echo "org.gradle.configuration-cache=false"
+          } >> src-tauri/gen/android/gradle.properties
+          npm run tauri -- android build --apk --target aarch64 --ci
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
           name: elovibe-android-apk
           path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
