@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Disc3, FolderUp, Grid, GripVertical, List, ListPlus, Monitor, Play, Search, X } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { Disc3, FolderInput, FolderUp, Grid, GripVertical, List, ListPlus, Monitor, Play, Search, X } from 'lucide-react';
 import { naturalLanguageSearch } from '../core/aiEngine';
 import type { ResolutionMode, TasteProfile, Track } from '../core/types';
 import { CoverFlow } from './CoverFlow';
@@ -44,6 +44,7 @@ export const LibraryStudioView: React.FC<LibraryStudioViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<'grid' | 'tracks'>('grid');
   const [genreFilter, setGenreFilter] = useState<string>('All');
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
 
   const genres = useMemo(() => {
     return ['All', ...Array.from(new Set(catalog.map((t) => t.genre)))];
@@ -66,7 +67,7 @@ export const LibraryStudioView: React.FC<LibraryStudioViewProps> = ({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             aria-label="Natural language music search"
-            placeholder='Describe a song... "mellow guitar warm summer evening" or drop audio files'
+            placeholder='Describe a song... "mellow guitar warm summer evening" or drop audio files / folder'
             className="w-full pl-9 pr-8 py-2 rounded-lg bg-[var(--bg-deck)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
           />
           {searchQuery && (
@@ -82,9 +83,9 @@ export const LibraryStudioView: React.FC<LibraryStudioViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <label className="kit-key px-3 py-2 text-xs font-medium text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
+          <label className="kit-key px-2.5 py-2 text-xs font-medium text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
             <FolderUp className="w-3.5 h-3.5 text-[var(--accent)]" />
-            Load Local Audio
+            Load Audio
             <input
               type="file"
               accept="audio/*"
@@ -97,6 +98,33 @@ export const LibraryStudioView: React.FC<LibraryStudioViewProps> = ({
               className="hidden"
             />
           </label>
+
+          <button
+            type="button"
+            data-testid="load-folder-button"
+            onClick={() => folderInputRef.current?.click()}
+            className="kit-key px-2.5 py-2 text-xs font-medium text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <FolderInput className="w-3.5 h-3.5 text-[var(--accent)]" />
+            Load Folder
+          </button>
+          <input
+            ref={(el) => {
+              folderInputRef.current = el;
+              if (el) {
+                el.setAttribute('webkitdirectory', '');
+                el.setAttribute('directory', '');
+              }
+            }}
+            type="file"
+            multiple
+            onChange={(e) => {
+              if (e.target.files && e.target.files.length > 0) {
+                onImportLocalFiles(e.target.files);
+              }
+            }}
+            className="hidden"
+          />
 
           {/* Resolution Quick Switcher */}
           <div

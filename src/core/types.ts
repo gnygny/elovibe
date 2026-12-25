@@ -67,7 +67,7 @@ export interface Track {
   loudnessDb: number;
   sampleRate: number;
   bitDepth: number;
-  format: 'FLAC' | 'ALAC' | 'WAV' | 'OPUS' | 'LOCAL';
+  format: string;
   moods: string[];
   instruments: string[];
   textures: string[];

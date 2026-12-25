@@ -10,6 +10,13 @@ import {
 } from './core/aiEngine';
 import { DEFAULT_DSP_STATE, ElovibeAudioEngine } from './core/audioEngine';
 import { buildProceduralCoverSvg, INITIAL_CATALOG } from './core/catalog';
+import {
+  extractAudioFromDataTransfer,
+  extractAudioFromFileList,
+  isAllowedArtworkUrl,
+  parseAudioMetadataFromPath,
+  type FolderDropResult,
+} from './core/mediaImport';
 import './core/scriptWizardsKit';
 import { DEFAULT_TASTE_PROFILE, storage } from './core/storage';
 import { buildAdaptiveThemeFromCover, getThemeById } from './core/themes';
@@ -89,6 +96,8 @@ export default function App() {
   const [fileDropOverlay, setFileDropOverlay] = useState(false);
   const [threeStatus, setThreeStatus] = useState<ThreeJsUpgradeStatus | null>(null);
   const [threeBusy, setThreeBusy] = useState(false);
+  const [coverSearching, setCoverSearching] = useState(false);
+  const coverLookupCacheRef = useRef<Map<string, string | null>>(new Map());
 
   // Live lightweight meter readout (~12Hz React state for hardware bars & living art)
   const [meters, setMeters] = useState({
@@ -304,57 +313,170 @@ export default function App() {
     setCurrentTime(sec);
   };
 
-  const handleImportLocalFiles = (files: FileList) => {
-    const added: Track[] = Array.from(files).map((file, idx) => {
-      const cleanName = file.name.replace(/\.[^/.]+$/, '');
-      const colors: [string, string, string] = ['#1e293b', '#0f766e', '#38bdf8'];
-      return {
-        id: `local-${Date.now()}-${idx}`,
-        title: cleanName,
-        artist: 'Local Audio File',
-        album: 'Imported Folder',
-        year: new Date().getFullYear(),
-        era: '2020s Modern',
-        season: 'Autumn',
-        genre: 'Local File',
-        subgenre: 'User Audio',
-        duration: 210,
-        bpm: 112,
-        musicalKey: 'C Minor',
-        energy: 65,
-        valence: 65,
-        focusScore: 65,
-        acousticness: 50,
-        familiarity: 100,
-        hasLyrics: true,
-        explicit: false,
-        loudnessDb: -9,
-        sampleRate: 48000,
-        bitDepth: 24,
-        format: 'LOCAL',
-        moods: ['local', 'custom'],
-        instruments: ['Local Master'],
-        textures: ['original file audio'],
-        themeSummary: `Imported local audio file (${file.name}).`,
-        lyrics: [],
-        sections: [{ name: 'Local Master', start: 0, end: 210, energy: 65 }],
-        coverColors: colors,
-        coverPattern: idx % 4,
-        coverArtUrl: buildProceduralCoverSvg(cleanName, 'Local Audio File', colors, idx, 112),
-        audioUrl: URL.createObjectURL(file),
-        cachedOffline: true,
-        sizeMb: Math.round((file.size / (1024 * 1024)) * 10) / 10,
-        galaxyPos: { x: (idx * 17) % 50, y: (idx * 23) % 45, z: 10 },
-        arrangement: INITIAL_CATALOG[0].arrangement,
-      };
-    });
+  const applyTrackCoverUrl = useCallback((trackId: string, coverUrl: string) => {
+    setCatalog((prev) => prev.map((t) => (t.id === trackId ? { ...t, coverArtUrl: coverUrl } : t)));
+    setQueue((prev) => prev.map((t) => (t.id === trackId ? { ...t, coverArtUrl: coverUrl } : t)));
+  }, []);
 
-    setCatalog((prev) => [...added, ...prev]);
-    if (added[0]) {
-      playTrack(added[0], true);
-      setStatusNotice(`Loaded ${added.length} local audio file(s) offline.`);
-    }
+  const searchTrackCoverOnline = useCallback(
+    async (track: Track, userInitiated = false) => {
+      if (!settings.internetEnabled) {
+        if (userInitiated) {
+          setStatusNotice(
+            'Online cover search is off in Strictly Local Mode. Enable Optional Internet in Settings to search covers online.'
+          );
+        }
+        return;
+      }
+
+      const cacheKey = `${track.artist.toLowerCase()}::${track.title.toLowerCase()}::${track.album.toLowerCase()}`;
+      if (!userInitiated && coverLookupCacheRef.current.has(cacheKey)) {
+        const cached = coverLookupCacheRef.current.get(cacheKey);
+        if (cached) applyTrackCoverUrl(track.id, cached);
+        return;
+      }
+
+      if (userInitiated) setCoverSearching(true);
+      try {
+        const params = new URLSearchParams({
+          title: track.title,
+          artist: track.artist,
+          album: track.album,
+        });
+        const resp = await fetch(`/api/artwork/search?${params.toString()}`);
+        if (!resp.ok) {
+          if (userInitiated) setStatusNotice('Cover search unavailable right now.');
+          return;
+        }
+        const data = (await resp.json()) as {
+          found?: boolean;
+          coverUrl?: string | null;
+          source?: string | null;
+        };
+        if (data.found && data.coverUrl && isAllowedArtworkUrl(data.coverUrl)) {
+          coverLookupCacheRef.current.set(cacheKey, data.coverUrl);
+          applyTrackCoverUrl(track.id, data.coverUrl);
+          if (userInitiated) {
+            setStatusNotice(`Found cover art for "${track.title}" via ${data.source || 'online database'}.`);
+          }
+        } else {
+          coverLookupCacheRef.current.set(cacheKey, null);
+          if (userInitiated) {
+            setStatusNotice(`No online cover found for "${track.title}". Keeping local artwork.`);
+          }
+        }
+      } catch {
+        if (userInitiated) setStatusNotice('Could not reach online cover search.');
+      } finally {
+        if (userInitiated) setCoverSearching(false);
+      }
+    },
+    [settings.internetEnabled, applyTrackCoverUrl]
+  );
+
+  // Automatically look up cover art when Optional Internet is active and current track has procedural cover
+  useEffect(() => {
+    if (!settings.internetEnabled) return;
+    if (!currentTrack.coverArtUrl?.startsWith('data:image/svg+xml')) return;
+    void searchTrackCoverOnline(currentTrack, false);
+  }, [settings.internetEnabled, currentTrack.id, currentTrack.coverArtUrl, searchTrackCoverOnline]);
+
+  const importFolderDropResult = useCallback(
+    (result: FolderDropResult) => {
+      if (result.audioFiles.length === 0) {
+        setStatusNotice('No supported audio files (MP3, WAV, FLAC, OGG, M4A, AAC, OPUS) found in dropped item.');
+        return;
+      }
+
+      const folderCoverUrls: Record<string, string> = {};
+      for (const [folderKey, imgFile] of Object.entries(result.folderCovers)) {
+        folderCoverUrls[folderKey] = URL.createObjectURL(imgFile);
+      }
+
+      const nowStamp = Date.now();
+      const added: Track[] = result.audioFiles.map((item, idx) => {
+        const meta = parseAudioMetadataFromPath(item.file.name, item.relativePath);
+        const colors: [string, string, string] = ['#1e293b', '#0f766e', '#38bdf8'];
+        const localFolderCover = folderCoverUrls[item.folderKey];
+        return {
+          id: `local-${nowStamp}-${idx}`,
+          title: meta.title,
+          artist: meta.artist,
+          album: meta.album,
+          year: new Date().getFullYear(),
+          era: '2020s Modern',
+          season: 'Autumn',
+          genre: 'Local File',
+          subgenre: 'User Audio',
+          duration: 210,
+          bpm: 112,
+          musicalKey: 'C Minor',
+          energy: 65,
+          valence: 65,
+          focusScore: 65,
+          acousticness: 50,
+          familiarity: 100,
+          hasLyrics: true,
+          explicit: false,
+          loudnessDb: -9,
+          sampleRate: 48000,
+          bitDepth: 24,
+          format: meta.format,
+          moods: ['local', 'custom'],
+          instruments: ['Local Master'],
+          textures: ['original file audio'],
+          themeSummary: `Imported local audio (${item.relativePath}).`,
+          lyrics: [],
+          sections: [{ name: 'Local Master', start: 0, end: 210, energy: 65 }],
+          coverColors: colors,
+          coverPattern: idx % 4,
+          coverArtUrl: localFolderCover || buildProceduralCoverSvg(meta.title, meta.artist, colors, idx, 112),
+          audioUrl: URL.createObjectURL(item.file),
+          cachedOffline: true,
+          sizeMb: Math.round((item.file.size / (1024 * 1024)) * 10) / 10,
+          galaxyPos: { x: ((idx * 17) % 80) - 40, y: ((idx * 23) % 60) - 30, z: 10 },
+          arrangement: INITIAL_CATALOG[0].arrangement,
+        };
+      });
+
+      setCatalog((prev) => [...added, ...prev]);
+      setQueue((prev) => [...added, ...prev]);
+      setCurrentIndex(0);
+      setCurrentTime(0);
+      engineRef.current?.loadTrack(added[0], true);
+      setIsPlaying(true);
+      recordSpinAndMissions(added[0]);
+
+      const folderLabel =
+        result.folderNames.length > 0 ? ` from folder "${result.folderNames[0]}"` : '';
+      const coverCount = Object.keys(folderCoverUrls).length;
+      setStatusNotice(
+        `Loaded ${added.length} audio track${added.length === 1 ? '' : 's'}${folderLabel}${
+          coverCount > 0 ? ' with folder cover art' : ''
+        }.`
+      );
+
+      // If Optional Internet is active, search online cover art for tracks without local folder covers
+      if (settings.internetEnabled) {
+        const missingCovers = added.filter((t) => Boolean(t.coverArtUrl?.startsWith('data:image/svg+xml'))).slice(0, 12);
+        void Promise.all(missingCovers.map((t) => searchTrackCoverOnline(t, false)));
+      }
+    },
+    [recordSpinAndMissions, settings.internetEnabled, searchTrackCoverOnline]
+  );
+
+  const handleImportLocalFiles = (files: FileList) => {
+    const extracted = extractAudioFromFileList(files);
+    importFolderDropResult(extracted);
   };
+
+  const handleDropFilesDataTransfer = useCallback(
+    async (dataTransfer: DataTransfer) => {
+      const extracted = await extractAudioFromDataTransfer(dataTransfer);
+      importFolderDropResult(extracted);
+    },
+    [importFolderDropResult]
+  );
 
   const handleDropTrackToDeck = useCallback(
     (trackId: string) => {
@@ -549,20 +671,25 @@ export default function App() {
       }}
       onDrop={(e) => {
         setFileDropOverlay(false);
-        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        if (e.dataTransfer.items?.length || e.dataTransfer.files?.length) {
           e.preventDefault();
-          handleImportLocalFiles(e.dataTransfer.files);
+          void handleDropFilesDataTransfer(e.dataTransfer);
         }
       }}
       className="relative min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] transition-colors duration-200"
     >
-      {/* Global Drag-and-Drop Local Audio Overlay */}
+      {/* Global Drag-and-Drop Local Audio Files & Folder Overlay */}
       {fileDropOverlay && (
-        <div className="fixed inset-0 z-50 bg-[#050810]/85 flex items-center justify-center p-6 pointer-events-none">
+        <div
+          data-testid="folder-drop-overlay"
+          className="fixed inset-0 z-50 bg-[#050810]/85 flex items-center justify-center p-6 pointer-events-none"
+        >
           <div className="kit-frame kit-drop-active px-8 py-6 text-center max-w-md">
-            <div className="text-base font-bold text-[var(--accent)]">Drop Local Audio Files to Load Offline</div>
+            <div className="text-base font-bold text-[var(--accent)]">
+              Drop Audio Files or Music Folder into Elovibe
+            </div>
             <p className="text-xs text-[var(--text-secondary)] mt-1">
-              MP3, WAV, FLAC, OGG, or M4A tracks play strictly inside your browser with full WebAudio DSP & VU metering.
+              Drop entire music folders (including subfolders & cover.jpg) or MP3, WAV, FLAC, OGG, M4A files for instant local WebAudio playback.
             </p>
           </div>
         </div>
@@ -788,6 +915,9 @@ export default function App() {
                       ]);
                       setStatusNotice(`Next direction set: "${chosen.title}" queued up next.`);
                     }}
+                    onSearchCover={(t) => void searchTrackCoverOnline(t, true)}
+                    coverSearching={coverSearching}
+                    internetEnabled={settings.internetEnabled}
                   />
                 </div>
               </div>
@@ -949,6 +1079,7 @@ export default function App() {
           onOpenDsp={() => setSection('dsp')}
           onExpandFull={() => setSettings((s) => ({ ...s, resolutionMode: 'hd-full' }))}
           onDropTrackId={handleDropTrackToDeck}
+          onDropFilesDataTransfer={(dt) => void handleDropFilesDataTransfer(dt)}
         />
       </div>
     </div>

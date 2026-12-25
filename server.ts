@@ -22,6 +22,7 @@ import {
   parseThreeRevision,
   revisionToSemver,
 } from './src/core/threeRuntime.ts';
+import { isAllowedArtworkUrl, upgradeItunesArtworkUrl } from './src/core/mediaImport.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -33,6 +34,8 @@ const ALLOWED_ASPECTS = new Set<RecordingAspect>(['1:1', '16:9', '9:16']);
 const ALLOWED_RESOLUTIONS = new Set<RecordingResolution>(['720p', '1080p', '4k']);
 const ALLOWED_CODECS = new Set<RecordingCodec>(['mp4', 'av1']);
 const THREE_GITHUB_LATEST_API = 'https://api.github.com/repos/mrdoob/three.js/releases/latest';
+const ITUNES_SEARCH_API = 'https://itunes.apple.com/search';
+const MUSICBRAINZ_RELEASE_API = 'https://musicbrainz.org/ws/2/release/';
 
 let cachedVideoCaps: VideoCapabilities | null = null;
 
@@ -325,6 +328,121 @@ async function startServer() {
       res.status(500).json({
         error: err instanceof Error ? err.message.slice(0, 240) : 'Three.js upgrade failed',
       });
+    }
+  });
+
+  // Optional online feature: Search real album cover art via iTunes Search API + MusicBrainz/Cover Art Archive fallback
+  app.get('/api/artwork/search', async (req, res) => {
+    const cleanParam = (val: unknown) =>
+      typeof val === 'string'
+        ? val
+            .replace(/[\r\n\t]+/g, ' ')
+            .trim()
+            .slice(0, 120)
+        : '';
+
+    const title = cleanParam(req.query.title);
+    const artist = cleanParam(req.query.artist);
+    const album = cleanParam(req.query.album);
+
+    const isGenericArtist = /^local(\s+audio\s+file|\s+artist)?$/i.test(artist);
+    const isGenericAlbum = /^imported\s+folder$/i.test(album);
+
+    const parts = [
+      !isGenericArtist ? artist : '',
+      title,
+      !isGenericAlbum && album && album.toLowerCase() !== title.toLowerCase() ? album : '',
+    ].filter(Boolean);
+
+    const queryText = parts.join(' ').trim();
+    if (!queryText) {
+      res.status(400).json({ found: false, error: 'Provide a track title, artist, or album to search.' });
+      return;
+    }
+
+    const fetchWithTimeout = async (url: string, headers: Record<string, string>) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        return await fetch(url, { signal: controller.signal, headers });
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    try {
+      // 1. Primary: Apple iTunes Search API (fast, high-res 600x600 HTTPS covers, no key required)
+      const itunesUrl = new URL(ITUNES_SEARCH_API);
+      itunesUrl.searchParams.set('term', queryText);
+      itunesUrl.searchParams.set('media', 'music');
+      itunesUrl.searchParams.set('entity', 'song,album');
+      itunesUrl.searchParams.set('limit', '5');
+
+      const itunesResp = await fetchWithTimeout(itunesUrl.toString(), {
+        Accept: 'application/json',
+        'User-Agent': 'ElovibeMusicPlayer/1.0',
+      });
+
+      if (itunesResp.ok) {
+        const data = (await itunesResp.json()) as {
+          results?: Array<{
+            artworkUrl100?: string;
+            artworkUrl60?: string;
+            artistName?: string;
+            collectionName?: string;
+            trackName?: string;
+          }>;
+        };
+        const match = (data.results ?? []).find((r) => Boolean(r.artworkUrl100 || r.artworkUrl60));
+        if (match) {
+          const candidate = upgradeItunesArtworkUrl(match.artworkUrl100 || match.artworkUrl60 || '');
+          if (candidate) {
+            res.json({
+              found: true,
+              coverUrl: candidate,
+              source: 'iTunes',
+              matchedArtist: match.artistName ?? artist,
+              matchedAlbum: match.collectionName ?? album,
+              matchedTitle: match.trackName ?? title,
+            });
+            return;
+          }
+        }
+      }
+
+      // 2. Fallback: MusicBrainz + Cover Art Archive
+      const mbUrl = new URL(MUSICBRAINZ_RELEASE_API);
+      mbUrl.searchParams.set('query', queryText);
+      mbUrl.searchParams.set('fmt', 'json');
+      mbUrl.searchParams.set('limit', '3');
+
+      const mbResp = await fetchWithTimeout(mbUrl.toString(), {
+        Accept: 'application/json',
+        'User-Agent': 'ElovibeMusicPlayer/1.0 (https://elovibe.local)',
+      });
+
+      if (mbResp.ok) {
+        const mbData = (await mbResp.json()) as { releases?: Array<{ id?: string; title?: string }> };
+        for (const rel of mbData.releases ?? []) {
+          if (!rel.id || !/^[0-9a-f-]{36}$/i.test(rel.id)) continue;
+          const caaUrl = `https://coverartarchive.org/release/${rel.id}/front-500`;
+          if (!isAllowedArtworkUrl(caaUrl)) continue;
+          const headResp = await fetchWithTimeout(caaUrl, { 'User-Agent': 'ElovibeMusicPlayer/1.0' }).catch(() => null);
+          if (headResp && headResp.ok && isAllowedArtworkUrl(headResp.url)) {
+            res.json({
+              found: true,
+              coverUrl: headResp.url,
+              source: 'Cover Art Archive',
+              matchedAlbum: rel.title ?? album,
+            });
+            return;
+          }
+        }
+      }
+
+      res.json({ found: false, coverUrl: null, source: null });
+    } catch {
+      res.json({ found: false, coverUrl: null, source: null, message: 'Cover search timed out or offline.' });
     }
   });
 

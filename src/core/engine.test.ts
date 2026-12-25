@@ -261,4 +261,77 @@ test('Three.js mrdoob/three.js revision parsing and upgrade comparison', () => {
   assert.equal(isThreeUpgradeAvailable('0.188.0', 'r187'), false);
 });
 
+import {
+  clampGalaxyZoom,
+  computeGalaxyViewBox,
+  getNextVuColor,
+  isAllowedArtworkUrl,
+  isFolderCoverImage,
+  isSupportedAudioFile,
+  parseAudioMetadataFromPath,
+  upgradeItunesArtworkUrl,
+} from './mediaImport';
+
+test('folder import detects audio files, cover images, and parses nested folder metadata', () => {
+  assert.equal(isSupportedAudioFile('01 - One More Time.flac'), true);
+  assert.equal(isSupportedAudioFile('track.m4a'), true);
+  assert.equal(isSupportedAudioFile('unknown.bin', 'audio/mpeg'), true);
+  assert.equal(isSupportedAudioFile('notes.txt'), false);
+
+  assert.equal(isFolderCoverImage('cover.jpg'), true);
+  assert.equal(isFolderCoverImage('Folder.PNG'), true);
+  assert.equal(isFolderCoverImage('front.webp'), true);
+  assert.equal(isFolderCoverImage('readme.txt'), false);
+
+  const nested = parseAudioMetadataFromPath('01 - One More Time.flac', 'Daft Punk/Discovery/01 - One More Time.flac');
+  assert.equal(nested.artist, 'Daft Punk');
+  assert.equal(nested.album, 'Discovery');
+  assert.equal(nested.title, 'One More Time');
+  assert.equal(nested.format, 'FLAC');
+
+  const dashNamed = parseAudioMetadataFromPath('03. Muse - Uprising.mp3', 'Rock Collection/03. Muse - Uprising.mp3');
+  assert.equal(dashNamed.artist, 'Muse');
+  assert.equal(dashNamed.title, 'Uprising');
+  assert.equal(dashNamed.album, 'Rock Collection');
+  assert.equal(dashNamed.format, 'MP3');
+});
+
+test('online album artwork validation allows only trusted HTTPS cover art hosts', () => {
+  const upgraded = upgradeItunesArtworkUrl('https://is1-ssl.mzstatic.com/image/thumb/Music/v4/ab/cd/100x100bb.jpg');
+  assert.equal(upgraded, 'https://is1-ssl.mzstatic.com/image/thumb/Music/v4/ab/cd/600x600bb.jpg');
+
+  assert.equal(isAllowedArtworkUrl('https://coverartarchive.org/release/1234/front-500'), true);
+  assert.equal(isAllowedArtworkUrl('https://ia800100.us.archive.org/12/items/mbid/cover.jpg'), true);
+
+  assert.equal(isAllowedArtworkUrl('http://is1-ssl.mzstatic.com/image/600x600bb.jpg'), false);
+  assert.equal(isAllowedArtworkUrl('https://169.254.169.254/latest/meta-data'), false);
+  assert.equal(isAllowedArtworkUrl('https://evil.example.com/mzstatic.com/cover.jpg'), false);
+  assert.equal(isAllowedArtworkUrl('javascript:alert(1)'), false);
+});
+
+test('Music Galaxy zoom/pan viewBox and VU color cycling behave predictably', () => {
+  assert.equal(clampGalaxyZoom(0.1), 0.6);
+  assert.equal(clampGalaxyZoom(9.9), 3.5);
+  assert.equal(clampGalaxyZoom(NaN), 1);
+
+  const base = computeGalaxyViewBox({ zoom: 1, panX: 0, panY: 0 });
+  assert.equal(base.width, 840);
+  assert.equal(base.height, 460);
+
+  const zoomed = computeGalaxyViewBox({ zoom: 2, panX: 50, panY: -20 });
+  assert.equal(zoomed.width, 420);
+  assert.equal(zoomed.height, 230);
+  assert.ok(zoomed.x > 210);
+  assert.ok(zoomed.y < 115);
+
+  const presets = [
+    { hex: '#f59e0b', name: 'Vintage Amber' },
+    { hex: '#38bdf8', name: 'Marantz Blue' },
+    { hex: '#10b981', name: 'McIntosh Emerald' },
+  ];
+  assert.equal(getNextVuColor('#f59e0b', presets).name, 'Marantz Blue');
+  assert.equal(getNextVuColor('#10b981', presets).name, 'Vintage Amber');
+});
+
+
 

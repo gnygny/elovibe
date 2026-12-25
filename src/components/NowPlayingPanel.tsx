@@ -7,6 +7,8 @@ import {
   Disc3,
   GripVertical,
   Heart,
+  ImageDown,
+  Loader2,
   Mic2,
   Shuffle,
   Sparkles,
@@ -41,6 +43,9 @@ interface NowPlayingPanelProps {
   onSetSpotlight: (s: InstrumentSpotlight) => void;
   onSavePostcard: (trackId: string, place: string, note: string) => void;
   onChooseFork: (track: Track) => void;
+  onSearchCover?: (track: Track) => void;
+  coverSearching?: boolean;
+  internetEnabled?: boolean;
 }
 
 export const NowPlayingPanel: React.FC<NowPlayingPanelProps> = ({
@@ -69,6 +74,9 @@ export const NowPlayingPanel: React.FC<NowPlayingPanelProps> = ({
   onSetSpotlight,
   onSavePostcard,
   onChooseFork,
+  onSearchCover,
+  coverSearching = false,
+  internetEnabled = false,
 }) => {
   const [tab, setTab] = useState<'insights' | 'lyrics' | 'queue'>('insights');
   const [showFingerprint, setShowFingerprint] = useState(false);
@@ -204,6 +212,27 @@ export const NowPlayingPanel: React.FC<NowPlayingPanelProps> = ({
               Audio Fingerprint · {track.musicalKey} · {track.bpm} BPM
             </span>
           </div>
+        )}
+        {onSearchCover && !showFingerprint && (
+          <button
+            type="button"
+            data-testid="search-cover-online-btn"
+            disabled={coverSearching}
+            onClick={() => onSearchCover(track)}
+            title={
+              internetEnabled
+                ? 'Search internet for official album cover art'
+                : 'Search internet for album cover art (requires Optional Internet enabled)'
+            }
+            className="kit-key absolute bottom-2 right-2 px-2 py-1 text-[10px] font-medium text-white bg-black/70 hover:bg-black/85 border-white/25 flex items-center gap-1 backdrop-blur-sm disabled:opacity-60"
+          >
+            {coverSearching ? (
+              <Loader2 className="w-3 h-3 animate-spin text-[var(--accent)]" />
+            ) : (
+              <ImageDown className="w-3 h-3 text-[var(--accent)]" />
+            )}
+            {coverSearching ? 'Searching...' : 'Find Cover'}
+          </button>
         )}
       </div>
 

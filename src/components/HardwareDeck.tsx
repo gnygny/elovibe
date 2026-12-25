@@ -44,6 +44,7 @@ interface HardwareDeckProps {
   onOpenDsp: () => void;
   onExpandFull: () => void;
   onDropTrackId?: (trackId: string) => void;
+  onDropFilesDataTransfer?: (dataTransfer: DataTransfer) => void;
 }
 
 export const HardwareDeck: React.FC<HardwareDeckProps> = ({
@@ -71,12 +72,17 @@ export const HardwareDeck: React.FC<HardwareDeckProps> = ({
   onOpenDsp,
   onExpandFull,
   onDropTrackId,
+  onDropFilesDataTransfer,
 }) => {
   const [dragOverDeck, setDragOverDeck] = useState(false);
   const isMicro = resolutionMode === 'widget' || resolutionMode === 'miniplayer';
 
   const handleDragOver = (e: React.DragEvent) => {
-    if (e.dataTransfer.types.includes('application/x-elovibe-track') || e.dataTransfer.types.includes('text/plain')) {
+    if (
+      e.dataTransfer.types.includes('application/x-elovibe-track') ||
+      e.dataTransfer.types.includes('text/plain') ||
+      e.dataTransfer.types.includes('Files')
+    ) {
       e.preventDefault();
       e.dataTransfer.dropEffect = 'copy';
       setDragOverDeck(true);
@@ -88,7 +94,13 @@ export const HardwareDeck: React.FC<HardwareDeckProps> = ({
     setDragOverDeck(false);
     const id = e.dataTransfer.getData('application/x-elovibe-track') || e.dataTransfer.getData('text/plain');
     if (id && onDropTrackId) {
+      e.stopPropagation();
       onDropTrackId(id);
+      return;
+    }
+    if ((e.dataTransfer.items?.length || e.dataTransfer.files?.length) && onDropFilesDataTransfer) {
+      e.stopPropagation();
+      onDropFilesDataTransfer(e.dataTransfer);
     }
   };
 
@@ -109,7 +121,15 @@ export const HardwareDeck: React.FC<HardwareDeckProps> = ({
           <button type="button" onClick={onPrevTrack} aria-label="Rewind to previous track" className="kit-key p-2 rounded text-[var(--text-primary)]">
             <Rewind className="w-3.5 h-3.5" />
           </button>
-          <button type="button" onClick={onTogglePlay} aria-label={isPlaying ? 'Pause' : 'Play'} className="w-9 h-9 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] flex items-center justify-center">
+          <button
+            type="button"
+            onClick={onTogglePlay}
+            aria-label={isPlaying ? 'Pause' : 'Play'}
+            aria-pressed={isPlaying}
+            className={`kit-key kit-key-lamp w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+              isPlaying ? 'kit-key-active' : 'text-[var(--text-primary)]'
+            }`}
+          >
             {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
           </button>
           <button type="button" onClick={onNextTrack} aria-label="Forward to next track" className="kit-key p-2 rounded text-[var(--text-primary)]">
@@ -165,12 +185,15 @@ export const HardwareDeck: React.FC<HardwareDeckProps> = ({
 
               <button
                 type="button"
+                data-testid="transport-play-button"
                 onClick={onTogglePlay}
                 aria-label={isPlaying ? 'Pause playback' : 'Start playback'}
                 aria-pressed={isPlaying}
-                className="w-11 h-11 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] hover:opacity-90 flex items-center justify-center shadow-lg transition-transform active:scale-95 shrink-0"
+                className={`kit-key kit-key-lamp w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${
+                  isPlaying ? 'kit-key-active' : 'text-[var(--text-primary)]'
+                }`}
               >
-                {isPlaying ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5 fill-current ml-0.5" />}
+                {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
               </button>
 
               <button
@@ -198,7 +221,7 @@ export const HardwareDeck: React.FC<HardwareDeckProps> = ({
             <div className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)] truncate max-w-[230px]">
               <kit-led color={isPlaying ? 'green' : 'amber'} on={true} />
               <span className="font-semibold text-[var(--text-primary)] truncate">
-                {dragOverDeck ? 'Drop track to load & play' : track.title}
+                {dragOverDeck ? 'Drop track or music folder' : track.title}
               </span>
               {!dragOverDeck && (
                 <>

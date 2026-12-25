@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import '../core/scriptWizardsKit';
 import type { SongSection } from '../core/types';
 
@@ -130,25 +130,6 @@ export const JogWheel: React.FC<JogWheelProps> = ({
             <circle cx="50" cy="50" r="4" fill="var(--accent)" />
           </g>
         </svg>
-      </div>
-      <div className="flex items-center gap-1">
-        <button
-          type="button"
-          onClick={() => onSeek(clamp(currentTime - 10, 0, duration))}
-          aria-label="Jog back 10 seconds"
-          className="kit-key px-1.5 py-0.5 text-[10px] font-mono-tabular rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] whitespace-nowrap"
-        >
-          -10s
-        </button>
-        <span className="text-[10px] text-[var(--text-muted)] tracking-wide">Jog</span>
-        <button
-          type="button"
-          onClick={() => onSeek(clamp(currentTime + 10, 0, duration))}
-          aria-label="Jog forward 10 seconds"
-          className="kit-key px-1.5 py-0.5 text-[10px] font-mono-tabular rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] whitespace-nowrap"
-        >
-          +10s
-        </button>
       </div>
     </div>
   );
@@ -366,6 +347,11 @@ interface ContinuousDialProps {
   label?: string;
   size?: number;
   unitLabel?: string;
+  defaultValue?: number;
+  bipolar?: boolean;
+  ariaMin?: number;
+  ariaMax?: number;
+  ariaNow?: number;
 }
 
 export const ContinuousDial: React.FC<ContinuousDialProps> = ({
@@ -374,12 +360,21 @@ export const ContinuousDial: React.FC<ContinuousDialProps> = ({
   label = 'Volume',
   size = 60,
   unitLabel,
+  defaultValue = 0.75,
+  bipolar = false,
+  ariaMin = 0,
+  ariaMax = 100,
+  ariaNow,
 }) => {
+  const gradId = useId();
   const [dragging, setDragging] = useState(false);
   const startYRef = useRef(0);
   const startValRef = useRef(value);
 
-  const angle = -135 + clamp(value, 0, 1) * 270;
+  const clampedVal = clamp(value, 0, 1);
+  const angle = -135 + clampedVal * 270;
+  const arcTotal = 198;
+  const halfArc = arcTotal / 2;
 
   return (
     <div className="flex flex-col items-center gap-1 select-none shrink-0">
@@ -387,14 +382,15 @@ export const ContinuousDial: React.FC<ContinuousDialProps> = ({
         role="slider"
         tabIndex={0}
         aria-label={`Continuous dial ${label}`}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Math.round(value * 100)}
+        aria-valuemin={ariaMin}
+        aria-valuemax={ariaMax}
+        aria-valuenow={ariaNow ?? Math.round(clampedVal * 100)}
+        title={`${label} — drag up/down, scroll wheel, or double-click to reset`}
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);
           setDragging(true);
           startYRef.current = e.clientY;
-          startValRef.current = value;
+          startValRef.current = clampedVal;
         }}
         onPointerMove={(e) => {
           if (!dragging) return;
@@ -405,21 +401,21 @@ export const ContinuousDial: React.FC<ContinuousDialProps> = ({
         onPointerCancel={() => setDragging(false)}
         onWheel={(e) => {
           e.preventDefault();
-          onChange(clamp(Math.round((value + (e.deltaY < 0 ? 0.04 : -0.04)) * 100) / 100, 0, 1));
+          onChange(clamp(Math.round((clampedVal + (e.deltaY < 0 ? 0.04 : -0.04)) * 100) / 100, 0, 1));
         }}
-        onDoubleClick={() => onChange(0.75)}
+        onDoubleClick={() => onChange(defaultValue)}
         onKeyDown={(e) => {
-          if (e.key === 'ArrowUp' || e.key === 'ArrowRight') onChange(clamp(value + 0.05, 0, 1));
-          if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') onChange(clamp(value - 0.05, 0, 1));
+          if (e.key === 'ArrowUp' || e.key === 'ArrowRight') onChange(clamp(clampedVal + 0.05, 0, 1));
+          if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') onChange(clamp(clampedVal - 0.05, 0, 1));
         }}
         style={{ width: size, height: size, touchAction: 'none' }}
         className="relative cursor-ns-resize flex items-center justify-center"
       >
         <svg viewBox="0 0 100 100" className="w-full h-full">
           <defs>
-            <radialGradient id="dialCapGrad" cx="35%" cy="28%" r="72%">
-              <stop offset="0%" stopColor="rgba(255,255,255,0.2)" />
-              <stop offset="100%" stopColor="rgba(0,0,0,0.45)" />
+            <radialGradient id={gradId} cx="35%" cy="28%" r="72%">
+              <stop offset="0%" stopColor="rgba(255,255,255,0.22)" />
+              <stop offset="100%" stopColor="rgba(0,0,0,0.48)" />
             </radialGradient>
           </defs>
           <path
@@ -429,23 +425,41 @@ export const ContinuousDial: React.FC<ContinuousDialProps> = ({
             strokeWidth="5"
             strokeLinecap="round"
           />
-          <path
-            d="M 20 80 A 42 42 0 1 1 80 80"
-            fill="none"
-            stroke="var(--accent)"
-            strokeWidth="5"
-            strokeLinecap="round"
-            strokeDasharray={`${clamp(value, 0, 1) * 198} 240`}
-          />
+          {bipolar ? (
+            <>
+              {/* Center detent tick at 12 o'clock */}
+              <line x1="50" y1="4" x2="50" y2="11" stroke="var(--text-muted)" strokeWidth="2" strokeLinecap="round" />
+              {Math.abs(clampedVal - 0.5) > 0.01 && (
+                <path
+                  d="M 20 80 A 42 42 0 1 1 80 80"
+                  fill="none"
+                  stroke="var(--accent)"
+                  strokeWidth="5"
+                  strokeLinecap="round"
+                  strokeDasharray={`${Math.abs(clampedVal - 0.5) * arcTotal} 240`}
+                  strokeDashoffset={clampedVal >= 0.5 ? -halfArc : -(clampedVal * arcTotal)}
+                />
+              )}
+            </>
+          ) : (
+            <path
+              d="M 20 80 A 42 42 0 1 1 80 80"
+              fill="none"
+              stroke="var(--accent)"
+              strokeWidth="5"
+              strokeLinecap="round"
+              strokeDasharray={`${clampedVal * arcTotal} 240`}
+            />
+          )}
           <g transform={`rotate(${angle} 50 50)`}>
             <circle cx="50" cy="50" r="30" fill="var(--bg-elevated)" stroke="var(--border-strong)" strokeWidth="2" />
-            <circle cx="50" cy="50" r="29" fill="url(#dialCapGrad)" />
+            <circle cx="50" cy="50" r="29" fill={`url(#${gradId})`} />
             <line x1="50" y1="24" x2="50" y2="36" stroke="var(--accent)" strokeWidth="3.5" strokeLinecap="round" />
           </g>
         </svg>
       </div>
       <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)] whitespace-nowrap">
-        {label} <span className="text-[var(--text-primary)]">{unitLabel ?? `${Math.round(value * 100)}%`}</span>
+        {label} <span className="text-[var(--text-primary)]">{unitLabel ?? `${Math.round(clampedVal * 100)}%`}</span>
       </div>
     </div>
   );
@@ -493,7 +507,7 @@ export const VolumeMeter: React.FC<VolumeMeterProps> = ({ levelL, levelR, peakL,
 };
 
 /* ============================================================================
-   6. PARAMETER BANK — Bass / Medium / High frequency buttons + OLED screens
+   6. PARAMETER BANK — Bass / Mid / High rotary tone dials (matching Volume dial)
    ============================================================================ */
 interface ParameterBankProps {
   bassGain: number;
@@ -508,64 +522,40 @@ export const ParameterBank: React.FC<ParameterBankProps> = ({
   highGain,
   onChange,
 }) => {
-  const bands: Array<{ key: 'bassGain' | 'midGain' | 'highGain'; label: string; freq: string; value: number }> = [
-    { key: 'bassGain', label: 'Bass', freq: '95Hz', value: bassGain },
-    { key: 'midGain', label: 'Mid', freq: '1.1k', value: midGain },
-    { key: 'highGain', label: 'High', freq: '6.5k', value: highGain },
+  const bands: Array<{ key: 'bassGain' | 'midGain' | 'highGain'; label: string; value: number }> = [
+    { key: 'bassGain', label: 'Bass', value: bassGain },
+    { key: 'midGain', label: 'Mid', value: midGain },
+    { key: 'highGain', label: 'High', value: highGain },
   ];
 
   return (
-    <div className="flex items-center gap-2 shrink-0" aria-label="Parameter bank frequency controls">
+    <kit-chassis
+      data-testid="eq-rotary-bank"
+      className="flex items-center gap-3 px-3 py-1.5 shrink-0"
+      aria-label="Tone rotary controls for Bass, Mid, and High"
+    >
       {bands.map((b) => {
-        const pct = ((b.value + 12) / 24) * 100;
+        const normalized = clamp((b.value + 12) / 24, 0, 1);
+        const formattedDb = `${b.value > 0 ? '+' : ''}${b.value.toFixed(1)}dB`;
         return (
-          <kit-chassis
+          <ContinuousDial
             key={b.key}
-            className="w-[96px] flex flex-col gap-1"
-          >
-            {/* ScriptWizards Kit VFD OLED screen */}
-            <kit-vfd className="px-1.5 py-1">
-              <div className="flex items-center justify-between gap-1 text-[9px] font-mono-tabular text-[var(--text-muted)] whitespace-nowrap">
-                <span>{b.label}</span>
-                <span>{b.freq}</span>
-              </div>
-              <div className="text-xs font-mono-tabular font-semibold text-[var(--oled-fg)] mt-0.5 whitespace-nowrap">
-                {b.value > 0 ? `+${b.value.toFixed(1)}` : b.value.toFixed(1)} dB
-              </div>
-              <div className="h-1 w-full bg-[var(--border-subtle)] rounded-full mt-1 overflow-hidden">
-                <div className="h-full bg-[var(--oled-fg)]" style={{ width: `${pct}%` }} />
-              </div>
-            </kit-vfd>
-            {/* Parameter Bank tactile keys inside recessed well */}
-            <kit-well className="grid grid-cols-3 gap-1 w-full">
-              <button
-                type="button"
-                onClick={() => onChange(b.key, clamp(b.value - 2, -12, 12))}
-                aria-label={`Decrease ${b.label} frequency`}
-                className="kit-key h-6 rounded text-xs font-mono-tabular text-[var(--text-primary)]"
-              >
-                -
-              </button>
-              <button
-                type="button"
-                onClick={() => onChange(b.key, 0)}
-                aria-label={`Reset ${b.label} frequency`}
-                className="kit-key h-6 rounded text-[10px] font-mono-tabular text-[var(--text-secondary)]"
-              >
-                0
-              </button>
-              <button
-                type="button"
-                onClick={() => onChange(b.key, clamp(b.value + 2, -12, 12))}
-                aria-label={`Increase ${b.label} frequency`}
-                className="kit-key h-6 rounded text-xs font-mono-tabular text-[var(--text-primary)]"
-              >
-                +
-              </button>
-            </kit-well>
-          </kit-chassis>
+            value={normalized}
+            defaultValue={0.5}
+            bipolar
+            size={48}
+            label={b.label}
+            unitLabel={formattedDb}
+            ariaMin={-12}
+            ariaMax={12}
+            ariaNow={Math.round(b.value * 10) / 10}
+            onChange={(norm) => {
+              const db = Math.round((norm * 24 - 12) * 2) / 2;
+              onChange(b.key, clamp(Math.abs(db) < 0.25 ? 0 : db, -12, 12));
+            }}
+          />
         );
       })}
-    </div>
+    </kit-chassis>
   );
 };

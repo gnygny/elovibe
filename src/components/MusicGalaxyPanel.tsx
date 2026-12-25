@@ -1,6 +1,24 @@
-import React, { useMemo, useState } from 'react';
-import { CheckCircle2, Compass, GitBranch, Play, Sparkles, Trophy } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  Compass,
+  Crosshair,
+  GitBranch,
+  Play,
+  RotateCcw,
+  Sparkles,
+  Trophy,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import { explainTrackBridge } from '../core/aiEngine';
+import {
+  GALAXY_BASE_HEIGHT,
+  GALAXY_BASE_WIDTH,
+  clampGalaxyZoom,
+  computeGalaxyViewBox,
+  type GalaxyViewport,
+} from '../core/mediaImport';
 import type { DiscoveryMission, Playlist, Track } from '../core/types';
 
 interface MusicGalaxyPanelProps {
@@ -28,8 +46,33 @@ export const MusicGalaxyPanel: React.FC<MusicGalaxyPanelProps> = ({
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string>(
     activePlaylistId || playlists[0]?.id || ''
   );
-
+  const [viewport, setViewport] = useState<GalaxyViewport>({ zoom: 1, panX: 0, panY: 0 });
+  const [panning, setPanning] = useState(false);
+  const panStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
   const activeRoutePlaylist = playlists.find((p) => p.id === selectedPlaylistId) ?? playlists[0];
+
+  const viewBoxInfo = useMemo(() => computeGalaxyViewBox(viewport), [viewport]);
+
+  const handleZoomBy = (delta: number) => {
+    setViewport((prev) => ({
+      ...prev,
+      zoom: clampGalaxyZoom(prev.zoom + delta),
+    }));
+  };
+
+  const handleResetView = () => {
+    setViewport({ zoom: 1, panX: 0, panY: 0 });
+  };
+
+  const handleFocusCurrent = () => {
+    const pt = toScreen(currentTrack.galaxyPos);
+    setViewport({
+      zoom: 2.1,
+      panX: pt.x - GALAXY_BASE_WIDTH / 2,
+      panY: pt.y - GALAXY_BASE_HEIGHT / 2,
+    });
+  };
 
   // Related tracks forming the Now-Playing Constellation
   const constellation = useMemo(() => {
@@ -135,15 +178,114 @@ export const MusicGalaxyPanel: React.FC<MusicGalaxyPanelProps> = ({
                   </button>
                 )}
               </div>
-              <div className="text-[11px] font-mono-tabular text-slate-400">
-                Solid = Familiar · Hollow Ring = Undiscovered Star
+              <div className="flex flex-wrap items-center gap-2">
+                <kit-well className="flex items-center gap-1" aria-label="Music Galaxy zoom controls">
+                  <button
+                    type="button"
+                    data-testid="galaxy-zoom-out"
+                    onClick={() => handleZoomBy(-0.35)}
+                    aria-label="Zoom out Music Galaxy"
+                    title="Zoom out"
+                    className="kit-key px-2 py-1 text-xs text-slate-200 flex items-center justify-center"
+                  >
+                    <ZoomOut className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="galaxy-zoom-reset"
+                    onClick={handleResetView}
+                    aria-label="Reset Music Galaxy zoom"
+                    title="Reset zoom to 100%"
+                    className="kit-key px-2 py-1 text-[11px] font-mono-tabular text-[var(--accent)] min-w-[52px]"
+                  >
+                    <span data-testid="galaxy-zoom-readout">{Math.round(viewport.zoom * 100)}%</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="galaxy-zoom-in"
+                    onClick={() => handleZoomBy(0.35)}
+                    aria-label="Zoom in Music Galaxy"
+                    title="Zoom in"
+                    className="kit-key px-2 py-1 text-xs text-slate-200 flex items-center justify-center"
+                  >
+                    <ZoomIn className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleFocusCurrent}
+                    aria-label="Focus on currently playing track"
+                    title="Zoom to active track"
+                    className="kit-key px-2 py-1 text-xs text-slate-200 flex items-center gap-1"
+                  >
+                    <Crosshair className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  </button>
+                  {(viewport.zoom !== 1 || viewport.panX !== 0 || viewport.panY !== 0) && (
+                    <button
+                      type="button"
+                      onClick={handleResetView}
+                      aria-label="Reset pan and zoom"
+                      title="Reset view"
+                      className="kit-key px-2 py-1 text-xs text-slate-300"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </kit-well>
+                <div className="text-[11px] font-mono-tabular text-slate-400 hidden xl:block">
+                  Scroll to zoom · Drag to pan
+                </div>
               </div>
             </div>
 
             <svg
-              viewBox="0 0 840 460"
+              ref={svgRef}
+              viewBox={viewBoxInfo.viewBox}
               data-testid="music-galaxy-svg"
-              className="w-full h-[390px] rounded-lg bg-[#05070f] border border-white/10"
+              style={{ touchAction: 'none' }}
+              onWheel={(e) => {
+                e.preventDefault();
+                const step = e.deltaY < 0 ? 0.25 : -0.25;
+                setViewport((prev) => ({
+                  ...prev,
+                  zoom: clampGalaxyZoom(prev.zoom + step),
+                }));
+              }}
+              onPointerDown={(e) => {
+                if ((e.target as Element).closest('[role="button"]')) return;
+                e.currentTarget.setPointerCapture(e.pointerId);
+                setPanning(true);
+                panStartRef.current = {
+                  x: e.clientX,
+                  y: e.clientY,
+                  panX: viewport.panX,
+                  panY: viewport.panY,
+                };
+              }}
+              onPointerMove={(e) => {
+                if (!panning || !panStartRef.current || !svgRef.current) return;
+                const rect = svgRef.current.getBoundingClientRect();
+                if (rect.width <= 0 || rect.height <= 0) return;
+                const scaleX = viewBoxInfo.width / rect.width;
+                const scaleY = viewBoxInfo.height / rect.height;
+                const dx = (e.clientX - panStartRef.current.x) * scaleX;
+                const dy = (e.clientY - panStartRef.current.y) * scaleY;
+                setViewport((prev) => ({
+                  ...prev,
+                  panX: panStartRef.current!.panX - dx,
+                  panY: panStartRef.current!.panY - dy,
+                }));
+              }}
+              onPointerUp={() => {
+                setPanning(false);
+                panStartRef.current = null;
+              }}
+              onPointerCancel={() => {
+                setPanning(false);
+                panStartRef.current = null;
+              }}
+              className={`w-full h-[390px] rounded-lg bg-[#05070f] border border-white/10 select-none ${
+                panning ? 'cursor-grabbing' : 'cursor-grab'
+              }`}
             >
               <defs>
                 <radialGradient id="nebulaA" cx="30%" cy="35%" r="55%">
