@@ -1,0 +1,6 @@
+{
+  "name": "Sonora",
+  "description": "Offline-first audiophile music player, WebAudio DSP workstation, and cross-platform Rust audio deck with tactile hardware controls, 50 themes, 50 music-reactive visualizers, Music Galaxy, and local AI DJ.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
